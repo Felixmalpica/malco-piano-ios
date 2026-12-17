@@ -1,0 +1,33 @@
+# Prueba el motor y compila la app del iPad con xtool en un Mac de GitHub. No firma ni publica nada.
+name: iOS
+
+on:
+  push:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas del motor
+        working-directory: ios/Core
+        run: swift test
+      - name: Compilar con xtool
+        working-directory: ios
+        run: |
+          brew install xtool-org/tap/xtool
+          xtool dev build --ipa --configuration release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MalcoPiano-sin-firmar
+          path: ios/xtool/*.ipa

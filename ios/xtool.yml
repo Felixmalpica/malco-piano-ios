@@ -1,0 +1,5 @@
+version: 1
+bundleID: ca.malpi.piano
+product: MalcoPiano
+infoPath: Info.plist
+iconPath: AppIcon.png
