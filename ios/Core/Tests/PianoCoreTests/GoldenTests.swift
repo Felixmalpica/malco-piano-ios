@@ -22,7 +22,7 @@ final class GoldenTests: XCTestCase {
             let song = try Song(Data(contentsOf: url))
             let json = url.deletingPathExtension().appendingPathExtension("json")
             let golden = try JSONDecoder().decode(Golden.self, from: Data(contentsOf: json))
-            let events = perform(song)
+            let events = PianoCore.perform(song)
             XCTAssertEqual(song.duration, golden.duration, accuracy: 0.001, name)
             XCTAssertEqual(events.count, golden.events.count, name)
             for (e, g) in zip(events, golden.events) {
@@ -38,7 +38,7 @@ final class GoldenTests: XCTestCase {
     func testEveryKeyIsReleased() throws {
         for url in try songs() {
             var down: Set<Int> = []
-            for e in perform(try Song(Data(contentsOf: url)), skipping: clashingKeys) where e.kind != .pedal {
+            for e in PianoCore.perform(try Song(Data(contentsOf: url)), skipping: clashingKeys) where e.kind != .pedal {
                 XCTAssertFalse(clashingKeys.contains(e.number))
                 if e.kind == .on {
                     XCTAssertTrue(down.insert(e.number).inserted)
