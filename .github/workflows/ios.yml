@@ -1,10 +1,22 @@
-# Prueba el motor y compila la app del iPad con xtool en un Mac de GitHub. No firma ni publica nada.
+# Prueba el motor y compila la app del iPad con xtool en un Mac de GitHub (sin firmar).
+# Con testflight=true, o el día 1 de cada mes, además firma y sube una versión a TestFlight,
+# para que la app instalada en el iPad nunca llegue a los 90 días de caducidad.
+# Sin los secretos ASC_* solo compila el archive, sin firmar ni subir.
+# shortcut: GitHub apaga la ejecución mensual si el repositorio pasa 60 días sin cambios;
+# manda un correo antes y se vuelve a encender con un clic en Actions.
 name: iOS
 
 on:
   push:
     paths: ["ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      testflight:
+        description: "Subir a TestFlight"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 12 1 * *"
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -31,3 +43,56 @@ jobs:
         with:
           name: MalcoPiano-sin-firmar
           path: ios/xtool/*.ipa
+
+  testflight:
+    needs: build
+    if: github.event_name == 'schedule' || inputs.testflight
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      HAS_KEY: ${{ secrets.ASC_KEY_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Proyecto Xcode
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          cp AppIcon.png Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          xcodegen
+      - name: Compilar (archive)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          # Cada subida lleva un número nuevo (TestFlight no acepta números repetidos).
+          # El archive se hace sin firmar; la exportación lo firma para distribución.
+          xcodebuild archive -project MalcoPiano.xcodeproj -scheme MalcoPiano -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO | tail -n 20
+      - name: Clave de App Store Connect
+        if: env.HAS_KEY == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8"
+      - name: Firmar y subir a TestFlight
+        if: env.HAS_KEY == 'true'
+        working-directory: ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -o pipefail
+          # Un archive sin firmar no trae el equipo: se lo damos a la exportación.
+          /usr/libexec/PlistBuddy -c "Add :teamID string ${APPLE_TEAM_ID}" ExportOptions.plist
+          AUTH=(-allowProvisioningUpdates
+                -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_${ASC_KEY_ID}.p8"
+                -authenticationKeyID "$ASC_KEY_ID"
+                -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -n 40
+      - name: Borrar la clave
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

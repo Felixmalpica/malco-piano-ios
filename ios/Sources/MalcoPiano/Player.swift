@@ -2,6 +2,13 @@ import PianoCore
 import SwiftUI
 import UIKit
 
+// SwiftPM (xtool) mete los recursos en Bundle.module; el proyecto Xcode de TestFlight, en Bundle.main.
+#if SWIFT_PACKAGE
+let resourceBundle = Bundle.module
+#else
+let resourceBundle = Bundle.main
+#endif
+
 let mineSection = "Mis piezas"
 
 struct Piece: Identifiable, Equatable {
@@ -79,7 +86,7 @@ final class Player: ObservableObject {
             let all = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             return (all ?? []).filter { ["mid", "midi"].contains($0.pathExtension.lowercased()) }
         }
-        let included = midis(Bundle.module.resourceURL?.appendingPathComponent("Musica"))
+        let included = midis(resourceBundle.resourceURL?.appendingPathComponent("Musica"))
             .map { Piece(url: $0, imported: false) }
         var found = included + midis(documents).map { Piece(url: $0, imported: true) }
         for s in Self.sections {

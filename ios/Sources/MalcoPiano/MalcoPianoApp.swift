@@ -299,7 +299,7 @@ private struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var credits: String {
-        let url = Bundle.module.resourceURL?.appendingPathComponent("Musica/CREDITOS.txt")
+        let url = resourceBundle.resourceURL?.appendingPathComponent("Musica/CREDITOS.txt")
         return url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
     }
 
