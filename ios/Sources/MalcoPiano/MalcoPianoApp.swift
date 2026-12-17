@@ -101,7 +101,20 @@ private struct SongList: View {
     @State private var importing = false
 
     private var shown: [Piece] {
-        search.isEmpty ? player.pieces : player.pieces.filter { $0.title.localizedStandardContains(search) }
+        let inSection = player.pieces.filter { $0.section == player.section }
+        return search.isEmpty ? inSection : inSection.filter {
+            $0.title.localizedStandardContains(search) || $0.album.localizedStandardContains(search)
+        }
+    }
+
+    private var albums: [(name: String, pieces: [Piece])] {
+        var order: [String] = []
+        var groups: [String: [Piece]] = [:]
+        for piece in shown {  // shown ya viene ordenado por álbum
+            if groups[piece.album] == nil { order.append(piece.album) }
+            groups[piece.album, default: []].append(piece)
+        }
+        return order.map { ($0, groups[$0]!) }
     }
 
     var body: some View {
@@ -113,9 +126,16 @@ private struct SongList: View {
                 Button("Importar MIDI") { importing = true }.buttonStyle(.bordered)
             }
             .padding()
-            List(shown) { piece in
+            if player.sectionNames.count > 1 {
+                Picker("Sección", selection: $player.section) {
+                    ForEach(player.sectionNames, id: \.self) { Text($0).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+            }
+            List { ForEach(albums, id: \.name) { album in Section { ForEach(album.pieces) { piece in
                 let current = player.status.song == piece.url
-                Button { player.engine.open(piece.url) } label: {
+                Button { player.open(piece) } label: {
                     HStack {
                         Text(piece.title)
                             .fontWeight(current ? .semibold : .regular)
@@ -136,7 +156,7 @@ private struct SongList: View {
                         Button("Borrar", role: .destructive) { player.delete(piece) }
                     }
                 }
-            }
+            } } header: { if !album.name.isEmpty { Text(album.name) } } } }
             .listStyle(.plain)
             .overlay {
                 if shown.isEmpty { ContentUnavailableView.search(text: search) }

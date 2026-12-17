@@ -2,9 +2,13 @@ import PianoCore
 import SwiftUI
 import UIKit
 
+let mineSection = "Mis piezas"
+
 struct Piece: Identifiable, Equatable {
     let url: URL
     let imported: Bool
+    var section = mineSection
+    var album = ""
     var id: URL { url }
     var title: String { url.deletingPathExtension().lastPathComponent }
 }
@@ -24,6 +28,17 @@ final class Player: ObservableObject {
         didSet { UserDefaults.standard.set(playAllKeys, forKey: "playAllKeys"); apply() }
     }
     private(set) var engine: Engine!
+
+    // Carpetas que el usuario copia al iPad: Documents/<sección>/<álbum>/*.mid.
+    // Cada sección abre con un modo ya probado en el piano, no con un volumen nuevo.
+    static let sections: [(name: String, mode: Mode)] = [("Soft", .ambiente), ("Dinner", .cena), ("Super Soft", .nocturno)]
+    static let mine = mineSection
+    @Published var section = UserDefaults.standard.string(forKey: "section") ?? Player.mine {
+        didSet { UserDefaults.standard.set(section, forKey: "section"); sendPlaylist() }
+    }
+    var sectionNames: [String] {
+        Self.sections.map(\.name).filter { name in pieces.contains { $0.section == name } } + [Self.mine]
+    }
 
     init() {
         engine = Engine { [weak self] status in
@@ -66,9 +81,32 @@ final class Player: ObservableObject {
         }
         let included = midis(Bundle.module.resourceURL?.appendingPathComponent("Musica"))
             .map { Piece(url: $0, imported: false) }
-        let imported = midis(documents).map { Piece(url: $0, imported: true) }
-        pieces = (included + imported).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        engine.set(playlist: pieces.map(\.url))
+        var found = included + midis(documents).map { Piece(url: $0, imported: true) }
+        for s in Self.sections {
+            let root = documents.appendingPathComponent(s.name)
+            guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in walk where ["mid", "midi"].contains(url.pathExtension.lowercased()) {
+                let parent = url.deletingLastPathComponent().lastPathComponent
+                found.append(Piece(url: url, imported: true, section: s.name, album: parent == s.name ? "" : parent))
+            }
+        }
+        pieces = found.sorted {
+            $0.album == $1.album ? $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                : $0.album.localizedStandardCompare($1.album) == .orderedAscending
+        }
+        if !sectionNames.contains(section) { section = Self.mine }
+        sendPlaylist()
+    }
+
+    private func sendPlaylist() {
+        engine.set(playlist: pieces.filter { $0.section == section }.map(\.url))
+    }
+
+    func open(_ piece: Piece) {
+        if let mode = Self.sections.first(where: { $0.name == piece.section })?.mode, mode != self.mode {
+            setMode(mode)
+        }
+        engine.open(piece.url)
     }
 
     func add(_ urls: [URL]) {
