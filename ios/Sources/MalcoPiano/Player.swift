@@ -4,9 +4,9 @@ import UIKit
 
 // SwiftPM (xtool) mete los recursos en Bundle.module; el proyecto Xcode de TestFlight, en Bundle.main.
 #if SWIFT_PACKAGE
-let resourceBundle = Bundle.module
+let musicBundle = Bundle.module
 #else
-let resourceBundle = Bundle.main
+let musicBundle = Bundle.main
 #endif
 
 let mineSection = "Mis piezas"
@@ -86,7 +86,7 @@ final class Player: ObservableObject {
             let all = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             return (all ?? []).filter { ["mid", "midi"].contains($0.pathExtension.lowercased()) }
         }
-        let included = midis(resourceBundle.resourceURL?.appendingPathComponent("Musica"))
+        let included = midis(musicBundle.resourceURL?.appendingPathComponent("Musica"))
             .map { Piece(url: $0, imported: false) }
         var found = included + midis(documents).map { Piece(url: $0, imported: true) }
         for s in Self.sections {
@@ -108,6 +108,8 @@ final class Player: ObservableObject {
     private func sendPlaylist() {
         engine.set(playlist: pieces.filter { $0.section == section }.map(\.url))
     }
+
+    func album(of url: URL) -> String { pieces.first { $0.url == url }?.album ?? "" }
 
     func open(_ piece: Piece) {
         if let mode = Self.sections.first(where: { $0.name == piece.section })?.mode, mode != self.mode {
