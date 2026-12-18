@@ -75,6 +75,13 @@ public func shape(_ velocity: Int, volume: Double, mode: Mode) -> Int {
     return max(1, min(mode.ceiling, Int(out.rounded(.toNearestOrEven))))
 }
 
+/// Por dónde empieza la música y cuánto espera, para que suene a la vez que las teclas.
+/// `ahead`: segundos que las notas van por delante del archivo de música.
+public func musicStart(position: Double, ahead: Double) -> (offset: Double, wait: Double) {
+    let offset = position - ahead
+    return (max(0, offset), max(0, -offset))
+}
+
 /// Pasos finos abajo, donde se usa en las cenas.
 public func volumeStep(_ volume: Double, up: Bool) -> Double {
     let step: Double

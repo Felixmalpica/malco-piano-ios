@@ -1,3 +1,4 @@
+import AVKit
 import CoreAudioKit
 import PianoCore
 import SwiftUI
@@ -66,6 +67,7 @@ private struct MusicView: View {
     @EnvironmentObject private var player: Player
     @State private var search = ""
     @State private var importing = false
+    @State private var connecting = false
 
     private var inSection: [Piece] { player.pieces.filter { $0.section == player.section } }
 
@@ -114,7 +116,7 @@ private struct MusicView: View {
                 .overlay {
                     if inSection.isEmpty {
                         ContentUnavailableView("Sin música en esta sección", systemImage: "music.note",
-                                               description: Text("Copia las carpetas con Compartir archivos de iTunes o importa un MIDI."))
+                                               description: Text("Trae tus canciones de la PC o importa un MIDI."))
                     }
                 }
             } else {
@@ -129,13 +131,44 @@ private struct MusicView: View {
         .navigationDestination(for: AlbumRef.self) { AlbumView(ref: $0) }
         .searchable(text: $search, prompt: "Buscar pieza o álbum")
         .toolbar {
+            Button("Traer de la PC", systemImage: "arrow.down.circle") { connecting = true }
             Button("Importar MIDI", systemImage: "square.and.arrow.down") { importing = true }
         }
+        .sheet(isPresented: $connecting) { SyncView() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.midi], allowsMultipleSelection: true) {
             switch $0 {
             case .success(let urls): player.add(urls)
             case .failure(let error): player.notice = error.localizedDescription
             }
+        }
+    }
+}
+
+private struct SyncView: View {
+    @EnvironmentObject private var player: Player
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Dirección de la PC", text: $player.pc)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Traer canciones") { Task { await player.sync() } }
+                        .disabled(player.syncing != nil || player.pc.isEmpty)
+                } footer: {
+                    Text("Es la misma dirección que abres en Safari. Tailscale debe estar conectado. Después las canciones se tocan sin la PC.")
+                }
+                if let step = player.syncing {
+                    HStack(spacing: 12) { ProgressView(); Text(step) }
+                } else if !player.notice.isEmpty {
+                    Text(player.notice)
+                }
+            }
+            .navigationTitle("Traer de la PC")
+            .toolbar { Button("Listo") { dismiss() } }
         }
     }
 }
@@ -404,10 +437,11 @@ private struct PlayerView: View {
                     icon("Siguiente", "forward.fill") { player.engine.skip(1) }
                 }
                 VStack(spacing: 12) {
+                    Text("Teclas").font(.headline)
                     Text(volumeText)
                         .font(.system(size: 56, weight: .light, design: .serif).monospacedDigit())
                         .contentTransition(.numericText())
-                        .accessibilityLabel("Volumen \(volumeText)")
+                        .accessibilityLabel("Volumen de las teclas \(volumeText)")
                     HStack(spacing: 12) {
                         step("Más suave", up: false)
                         step("Más fuerte", up: true)
@@ -419,6 +453,28 @@ private struct PlayerView: View {
                 }
                 .padding(18)
                 .background(Color.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                if status.hasMusic {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("Música").font(.headline)
+                            Spacer()
+                            Text(player.musicVolume.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+                            Output().frame(width: 44, height: 44)
+                        }
+                        Slider(value: $player.musicVolume, in: 0...1) { Text("Volumen de la música") }
+                        HStack {
+                            Text("Adelanto de las teclas").foregroundStyle(.secondary)
+                            Spacer()
+                            Stepper("\(Int((player.lead * 1000).rounded())) ms", value: $player.lead, in: -0.5...1, step: 0.02)
+                                .monospacedDigit()
+                                .fixedSize()
+                        }
+                        Text("Si la tecla suena tarde, sube el adelanto. El cambio entra en pocos segundos.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .padding(18)
+                    .background(Color.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
                 Button(role: .destructive) { player.engine.emergency() } label: {
                     Text("Parada de emergencia")
                         .font(.title3.weight(.bold))
@@ -454,6 +510,17 @@ private struct PlayerView: View {
     private func clock(_ seconds: Double) -> String {
         String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
     }
+}
+
+/// El botón de Apple para elegir por dónde suena la música.
+private struct Output: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.tintColor = UIColor(Color.ivory)
+        view.activeTintColor = UIColor(Color.moon)
+        return view
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 
 // MARK: - Piano

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import PianoCore
 
@@ -8,6 +9,7 @@ struct Status: Equatable {
     var duration = 0.0
     var song: URL?
     var queued = false
+    var hasMusic = false
     var message = ""
     var device: String?
     var devices: [MidiDevice] = []
@@ -34,6 +36,13 @@ final class Engine: @unchecked Sendable {
     private var follow = false
     private var skipClashing = true
 
+    private var music: AVAudioPlayer?
+    private var musicVolume: Float = 0
+    private var lead = 0.0
+    private var musicCheck = 0.0
+    /// Segundos que las notas van por delante de la música: la tecla tarda en golpear y el altavoz en sonar.
+    private var ahead: Double { lead - AVAudioSession.sharedInstance().outputLatency }
+
     init(publish: @escaping (Status) -> Void) {
         self.publish = publish
         out.onChange = { [weak self] in self?.refreshDevices() }
@@ -46,6 +55,13 @@ final class Engine: @unchecked Sendable {
         queue.async { [self] in
             (self.volume, self.mode, self.follow, self.skipClashing) = (volume, mode, follow, skipClashing)
             if !follow, status.queued { halt(); changed() }
+        }
+    }
+
+    func set(musicVolume: Double, lead: Double) {
+        queue.async { [self] in
+            (self.musicVolume, self.lead) = (Float(musicVolume), lead)
+            music?.volume = self.musicVolume
         }
     }
 
@@ -144,8 +160,15 @@ final class Engine: @unchecked Sendable {
         do {
             let song = try Song(Data(contentsOf: url))
             events = perform(song, skipping: skipClashing ? clashingKeys : [])
+            let track = musicFile(url)
+            music = nil
+            if FileManager.default.fileExists(atPath: track.path) {
+                music = try AVAudioPlayer(contentsOf: track)
+                music?.volume = musicVolume
+            }
+            status.hasMusic = music != nil
             status.song = url
-            status.duration = song.duration
+            status.duration = max(song.duration, music?.duration ?? 0)
             rewind()
             return true
         } catch {
@@ -163,8 +186,23 @@ final class Engine: @unchecked Sendable {
         guard send(pedals.filter { $0.value > 0 }.map { [0xB0, UInt8($0.key), UInt8($0.value)] }) else {
             return fail()
         }
-        status.play = .playing
         base = now() - status.position
+        if let music {
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.playback)
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                status.message = "El iPad no dejó abrir el sonido: \(error.localizedDescription)"
+                return
+            }
+            let begin = musicStart(position: status.position, ahead: ahead)
+            music.currentTime = begin.offset
+            let margin = 0.2
+            music.play(atTime: music.deviceCurrentTime + margin + begin.wait)
+            base += margin
+            musicCheck = status.position + begin.wait + 1
+        }
+        status.play = .playing
         step()
     }
 
@@ -173,6 +211,7 @@ final class Engine: @unchecked Sendable {
         var t = now() - base
         if index < events.count, t - events[index].time > 0.5 {
             // Tras un atasco se sigue desde aquí, sin soltar una ráfaga de notas.
+            if let music { music.currentTime = max(0, music.currentTime - (t - events[index].time)) }
             base += t - events[index].time
             t = events[index].time
         }
@@ -188,14 +227,34 @@ final class Engine: @unchecked Sendable {
                 pedals[e.number] = e.value
             }
         }
-        status.position = t
+        status.position = max(0, t)
         guard messages.isEmpty || send(messages) else { return fail() }
-        guard index < events.count else { return finish() }
+        let musicLeft = followMusic(at: t)
+        guard status.play == .playing else { return }  // la música se cortó y ya se soltó todo
+        guard index < events.count || musicLeft else { return finish() }
         if t - lastPublish > 0.5 || t < lastPublish {
             lastPublish = t
             changed()
         }
-        after(min(max(0, events[index].time - (now() - base)), 0.25)) { $0.step() }
+        let next = index < events.count ? events[index].time - (now() - base) : 0.25
+        after(min(max(0, next), 0.25)) { $0.step() }
+    }
+
+    /// La música manda en el reloj: corrige poco a poco el desfase. Devuelve si aún queda música.
+    private func followMusic(at t: Double) -> Bool {
+        guard let music else { return false }
+        let expected = t - ahead
+        guard expected < music.duration else { return false }
+        guard t >= musicCheck, expected < music.duration - 1 else { return true }
+        musicCheck = t + 0.25
+        guard music.isPlaying else {  // una llamada, Siri u otra app
+            pause(message: "La música se interrumpió. Pulsa Tocar para seguir")
+            changed()
+            return false
+        }
+        let drift = music.currentTime - expected
+        if abs(drift) > 0.02 { base -= max(-0.02, min(0.02, drift)) }
+        return true
     }
 
     private func finish() {
@@ -240,6 +299,7 @@ final class Engine: @unchecked Sendable {
     private func halt() {
         timer?.cancel()
         timer = nil
+        music?.pause()
         status.queued = false
     }
 

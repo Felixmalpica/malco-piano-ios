@@ -58,6 +58,16 @@ final class GoldenTests: XCTestCase {
         XCTAssertThrowsError(try Song(Data("no es música".utf8)))
     }
 
+    func testMusicStartsTogether() {
+        // Las notas van 0,2 s por delante: al principio la música espera; a mitad, retrocede.
+        XCTAssertEqual(musicStart(position: 0, ahead: 0.2).offset, 0)
+        XCTAssertEqual(musicStart(position: 0, ahead: 0.2).wait, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(musicStart(position: 60, ahead: 0.2).offset, 59.8, accuracy: 1e-9)
+        XCTAssertEqual(musicStart(position: 60, ahead: 0.2).wait, 0)
+        // Un altavoz Bluetooth lento pide adelantar la música.
+        XCTAssertEqual(musicStart(position: 0, ahead: -0.1).offset, 0.1, accuracy: 1e-9)
+    }
+
     func testVolume() {
         XCTAssertEqual(shape(127, volume: 0, mode: .nocturno), 1)
         XCTAssertEqual(shape(127, volume: 100, mode: .nocturno), 40)
